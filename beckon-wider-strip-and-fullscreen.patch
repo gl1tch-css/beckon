@@ -1,41 +1,46 @@
 diff --git a/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt b/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
-index 6ee1d3c..2cf0d63 100644
+index 6ee1d3c..942dfde 100644
 --- a/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
 +++ b/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
-@@ -53,6 +53,7 @@ class SettingsRepository(private val context: Context) {
+@@ -53,6 +53,8 @@ class SettingsRepository(private val context: Context) {
          val ACCEL_CURVE = stringPreferencesKey("accel_curve")
          val SHOW_TOUCHPAD_BUTTONS = booleanPreferencesKey("show_touchpad_buttons")
          val SHOW_SCROLL_STRIP = booleanPreferencesKey("show_scroll_strip")
 +        val SCROLL_STRIP_WIDTH = floatPreferencesKey("scroll_strip_width")
++        val ONLY_SCROLL = booleanPreferencesKey("only_scroll")
          // Keyboard & clipboard
          val CLIPBOARD_SYNC = booleanPreferencesKey("clipboard_sync")
          val ASSUMED_HOST_OS = stringPreferencesKey("assumed_host_os")
-@@ -113,6 +114,7 @@ class SettingsRepository(private val context: Context) {
+@@ -113,6 +115,8 @@ class SettingsRepository(private val context: Context) {
              accelerationCurve = enumOf(p[Keys.ACCEL_CURVE], d.accelerationCurve),
              showTouchpadButtons = p[Keys.SHOW_TOUCHPAD_BUTTONS] ?: d.showTouchpadButtons,
              showScrollStrip = p[Keys.SHOW_SCROLL_STRIP] ?: d.showScrollStrip,
 +            scrollStripWidth = (p[Keys.SCROLL_STRIP_WIDTH] ?: d.scrollStripWidth).coerceIn(44f, 160f),
++            onlyScroll = p[Keys.ONLY_SCROLL] ?: d.onlyScroll,
              clipboardSync = p[Keys.CLIPBOARD_SYNC] ?: d.clipboardSync,
              assumedHostOs = enumOf(p[Keys.ASSUMED_HOST_OS], d.assumedHostOs),
              autoConnect = p[Keys.AUTO_CONNECT] ?: d.autoConnect,
-@@ -140,6 +142,7 @@ class SettingsRepository(private val context: Context) {
+@@ -140,6 +144,8 @@ class SettingsRepository(private val context: Context) {
          p[Keys.ACCEL_CURVE] = u.accelerationCurve.name
          p[Keys.SHOW_TOUCHPAD_BUTTONS] = u.showTouchpadButtons
          p[Keys.SHOW_SCROLL_STRIP] = u.showScrollStrip
 +        p[Keys.SCROLL_STRIP_WIDTH] = u.scrollStripWidth
++        p[Keys.ONLY_SCROLL] = u.onlyScroll
          p[Keys.CLIPBOARD_SYNC] = u.clipboardSync
          p[Keys.ASSUMED_HOST_OS] = u.assumedHostOs.name
          p[Keys.AUTO_CONNECT] = u.autoConnect
 diff --git a/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt b/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
-index cec8ecf..005d028 100644
+index cec8ecf..e45c56a 100644
 --- a/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
 +++ b/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
-@@ -30,6 +30,8 @@ data class UserPreferences(
+@@ -30,6 +30,10 @@ data class UserPreferences(
      val showTouchpadButtons: Boolean = true,
      /** The strip along the pad's right edge for one-finger scrolling. */
      val showScrollStrip: Boolean = true,
 +    /** Width of the scroll strip, in dp. Wider is easier to hit with a thumb. */
 +    val scrollStripWidth: Float = 72f,
++    /** No pointer area at all: the scroll strip fills the whole pad. */
++    val onlyScroll: Boolean = false,
  
      // ── Keyboard & clipboard ─────────────────────────────────────────
      /** Offer to copy the clipboard between phone and PC (always explicit, never automatic). */
@@ -69,7 +74,7 @@ index bef8dbe..984ed0e 100644
                      composable<Settings> {
                          SettingsHomeScreen(
 diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt b/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
-index f5e7ab1..4f3fd90 100644
+index f5e7ab1..41565c2 100644
 --- a/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
 +++ b/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
 @@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
@@ -80,47 +85,86 @@ index f5e7ab1..4f3fd90 100644
  import androidx.compose.ui.unit.dp
  import com.omsingh.beckon.R
  import com.omsingh.beckon.core.input.GestureConfig
-@@ -89,6 +90,7 @@ fun TouchSurface(
+@@ -89,6 +90,8 @@ fun TouchSurface(
      haptics: Haptics,
      modifier: Modifier = Modifier,
      scrollStrip: Boolean = true,
 +    stripWidth: Dp = 72.dp,
++    onlyScroll: Boolean = false,
      hints: Boolean = true,
  ) {
      val density = LocalDensity.current.density
-@@ -205,6 +207,7 @@ fun TouchSurface(
+@@ -183,7 +186,19 @@ fun TouchSurface(
+         color = extended.pad,
+         border = BorderStroke(if (touched) 2.dp else 1.5.dp, borderColor),
+     ) {
+-        Row(Modifier.fillMaxSize()) {
++        if (onlyScroll) {
++            // No pointer area: the strip is the whole pad.
++            ScrollStrip(
++                modifier = Modifier.fillMaxSize(),
++                divider = false,
++                description = stripDescription,
++                upAction = upAction,
++                downAction = downAction,
++                onScrollBy = { engine.scrollBy(it) },
++                onScrollStep = { currentOnEvent(InputEvent.Scroll(it)) },
++            )
++            PadOverlays(showHints = false, label = label)
++        } else Row(Modifier.fillMaxSize()) {
+             Box(
+                 modifier = Modifier
+                     .weight(1f)
+@@ -205,6 +220,7 @@ fun TouchSurface(
  
              if (scrollStrip) {
                  ScrollStrip(
-+                    width = stripWidth,
++                    modifier = Modifier.width(stripWidth).fillMaxHeight(),
                      description = stripDescription,
                      upAction = upAction,
                      downAction = downAction,
-@@ -325,6 +328,7 @@ private fun TouchFeedback(
+@@ -325,11 +341,13 @@ private fun TouchFeedback(
   */
  @Composable
  private fun ScrollStrip(
-+    width: Dp,
++    modifier: Modifier,
      description: String,
      upAction: String,
      downAction: String,
-@@ -339,7 +343,7 @@ private fun ScrollStrip(
+     onScrollBy: (Float) -> Unit,
+     onScrollStep: (Float) -> Unit,
++    divider: Boolean = true,
+ ) {
+     var active by remember { mutableStateOf(false) }
+     var shift by remember { mutableFloatStateOf(0f) }
+@@ -338,9 +356,7 @@ private fun ScrollStrip(
+     val color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant
  
      Box(
-         modifier = Modifier
+-        modifier = Modifier
 -            .width(44.dp)
-+            .width(width)
-             .fillMaxHeight()
+-            .fillMaxHeight()
++        modifier = modifier
              .semantics {
                  contentDescription = description
-@@ -372,8 +376,8 @@ private fun ScrollStrip(
+                 customActions = listOf(
+@@ -363,7 +379,7 @@ private fun ScrollStrip(
+     ) {
+         Canvas(Modifier.fillMaxSize()) {
+             // The divider between pad and strip.
+-            drawLine(outline, Offset(0f, 16.dp.toPx()), Offset(0f, size.height - 16.dp.toPx()), strokeWidth = 1.5.dp.toPx())
++            if (divider) drawLine(outline, Offset(0f, 16.dp.toPx()), Offset(0f, size.height - 16.dp.toPx()), strokeWidth = 1.5.dp.toPx())
+             // Notches that travel with the finger.
+             val spacing = 18.dp.toPx()
+             val offset = ((shift % spacing) + spacing) % spacing
+@@ -372,8 +388,8 @@ private fun ScrollStrip(
                  val edge = min(y, size.height - y) / (size.height / 2f)
                  drawLine(
                      color = color.copy(alpha = 0.18f + 0.4f * edge.coerceIn(0f, 1f)),
 -                    start = Offset(size.width / 2 - 7.dp.toPx(), y),
 -                    end = Offset(size.width / 2 + 7.dp.toPx(), y),
-+                    start = Offset(size.width / 2 - (size.width * 0.18f).coerceAtLeast(7.dp.toPx()), y),
-+                    end = Offset(size.width / 2 + (size.width * 0.18f).coerceAtLeast(7.dp.toPx()), y),
++                    start = Offset(size.width / 2 - (size.width * 0.18f).coerceIn(7.dp.toPx(), 40.dp.toPx()), y),
++                    end = Offset(size.width / 2 + (size.width * 0.18f).coerceIn(7.dp.toPx(), 40.dp.toPx()), y),
                      strokeWidth = 2.dp.toPx(),
                      cap = StrokeCap.Round,
                  )
@@ -301,26 +345,32 @@ index 16d02cf..65f9250 100644
 +    }
 +}
 diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
-index a1bb341..a4ff824 100644
+index a1bb341..6627fa6 100644
 --- a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
 +++ b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
-@@ -52,6 +52,7 @@ fun TouchpadTab(
+@@ -52,6 +52,8 @@ fun TouchpadTab(
              config = prefs.toGestureConfig(),
              haptics = haptics,
              scrollStrip = prefs.showScrollStrip,
 +            stripWidth = prefs.scrollStripWidth.dp,
++            onlyScroll = prefs.onlyScroll,
              modifier = Modifier
                  .weight(1f)
                  .fillMaxWidth(),
 diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt b/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
-index e3164e7..6fe2faf 100644
+index e3164e7..8026b12 100644
 --- a/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
 +++ b/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
-@@ -111,6 +111,15 @@ fun TouchpadSettingsScreen(
+@@ -111,6 +111,20 @@ fun TouchpadSettingsScreen(
                  { v -> actions.update { it.copy(showScrollStrip = v) } },
                  subtitle = stringResource(R.string.touchpad_strip_subtitle),
              )
-+            if (preferences.showScrollStrip) {
++            SwitchRow(
++                stringResource(R.string.touchpad_only_scroll), preferences.onlyScroll,
++                { v -> actions.update { it.copy(onlyScroll = v) } },
++                subtitle = stringResource(R.string.touchpad_only_scroll_subtitle),
++            )
++            if (preferences.showScrollStrip && !preferences.onlyScroll) {
 +                SliderRow(
 +                    title = stringResource(R.string.touchpad_strip_width),
 +                    value = preferences.scrollStripWidth,
@@ -332,30 +382,34 @@ index e3164e7..6fe2faf 100644
          }
  
          SettingsGroup(stringResource(R.string.touchpad_section_gestures)) {
-@@ -163,12 +172,13 @@ private fun TestPad(preferences: UserPreferences, haptics: com.omsingh.beckon.ui
+@@ -163,12 +177,14 @@ private fun TestPad(preferences: UserPreferences, haptics: com.omsingh.beckon.ui
              config = preferences.toGestureConfig(),
              haptics = haptics,
              scrollStrip = preferences.showScrollStrip,
 +            stripWidth = preferences.scrollStripWidth.dp,
++            onlyScroll = preferences.onlyScroll,
              hints = false,
              modifier = Modifier.fillMaxSize(),
          )
          // Drawn above the pad but not touchable, so touches still reach the pad beneath.
-         Canvas(Modifier.matchParentSize()) {
+-        Canvas(Modifier.matchParentSize()) {
 -            val w = size.width - if (preferences.showScrollStrip) 44.dp.toPx() else 0f
++        if (!preferences.onlyScroll) Canvas(Modifier.matchParentSize()) {
 +            val w = size.width - if (preferences.showScrollStrip) preferences.scrollStripWidth.dp.toPx() else 0f
              val tip = Offset(pointer.x * w, pointer.y * size.height)
              val s = 14.dp.toPx()
              val arrow = Path().apply {
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
-index 0b8a152..20daa07 100644
+index 0b8a152..041a11b 100644
 --- a/android/app/src/main/res/values/strings.xml
 +++ b/android/app/src/main/res/values/strings.xml
-@@ -345,6 +345,9 @@
+@@ -345,6 +345,11 @@
      <string name="touchpad_momentum_subtitle">Keep scrolling for a moment after a flick</string>
      <string name="touchpad_strip">Scroll strip</string>
      <string name="touchpad_strip_subtitle">An edge on the pad that scrolls with one finger</string>
 +    <string name="touchpad_strip_width">Scroll strip width</string>
++    <string name="touchpad_only_scroll">Only scroll</string>
++    <string name="touchpad_only_scroll_subtitle">Removes the pointer area: the whole pad scrolls with one finger</string>
 +    <string name="pad_fullscreen_enter">Full-screen touchpad</string>
 +    <string name="pad_fullscreen_exit">Exit full screen</string>
      <string name="touchpad_section_gestures">Gestures</string>
