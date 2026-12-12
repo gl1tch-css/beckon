@@ -13,6 +13,10 @@ jobs:
       - name: Apply patch
         run: git apply --verbose beckon-wider-strip-and-fullscreen.patch
 
+      # The screenshot-test plugin (roborazzi) could not be downloaded, and the APK does not need it.
+      - name: Drop the screenshot-test plugin
+        run: sed -i '/roborazzi/d' android/build.gradle.kts android/app/build.gradle.kts
+
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
