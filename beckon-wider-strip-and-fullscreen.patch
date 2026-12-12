@@ -1,0 +1,363 @@
+diff --git a/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt b/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
+index 6ee1d3c..2cf0d63 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/settings/SettingsRepository.kt
+@@ -53,6 +53,7 @@ class SettingsRepository(private val context: Context) {
+         val ACCEL_CURVE = stringPreferencesKey("accel_curve")
+         val SHOW_TOUCHPAD_BUTTONS = booleanPreferencesKey("show_touchpad_buttons")
+         val SHOW_SCROLL_STRIP = booleanPreferencesKey("show_scroll_strip")
++        val SCROLL_STRIP_WIDTH = floatPreferencesKey("scroll_strip_width")
+         // Keyboard & clipboard
+         val CLIPBOARD_SYNC = booleanPreferencesKey("clipboard_sync")
+         val ASSUMED_HOST_OS = stringPreferencesKey("assumed_host_os")
+@@ -113,6 +114,7 @@ class SettingsRepository(private val context: Context) {
+             accelerationCurve = enumOf(p[Keys.ACCEL_CURVE], d.accelerationCurve),
+             showTouchpadButtons = p[Keys.SHOW_TOUCHPAD_BUTTONS] ?: d.showTouchpadButtons,
+             showScrollStrip = p[Keys.SHOW_SCROLL_STRIP] ?: d.showScrollStrip,
++            scrollStripWidth = (p[Keys.SCROLL_STRIP_WIDTH] ?: d.scrollStripWidth).coerceIn(44f, 160f),
+             clipboardSync = p[Keys.CLIPBOARD_SYNC] ?: d.clipboardSync,
+             assumedHostOs = enumOf(p[Keys.ASSUMED_HOST_OS], d.assumedHostOs),
+             autoConnect = p[Keys.AUTO_CONNECT] ?: d.autoConnect,
+@@ -140,6 +142,7 @@ class SettingsRepository(private val context: Context) {
+         p[Keys.ACCEL_CURVE] = u.accelerationCurve.name
+         p[Keys.SHOW_TOUCHPAD_BUTTONS] = u.showTouchpadButtons
+         p[Keys.SHOW_SCROLL_STRIP] = u.showScrollStrip
++        p[Keys.SCROLL_STRIP_WIDTH] = u.scrollStripWidth
+         p[Keys.CLIPBOARD_SYNC] = u.clipboardSync
+         p[Keys.ASSUMED_HOST_OS] = u.assumedHostOs.name
+         p[Keys.AUTO_CONNECT] = u.autoConnect
+diff --git a/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt b/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
+index cec8ecf..005d028 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/settings/UserPreferences.kt
+@@ -30,6 +30,8 @@ data class UserPreferences(
+     val showTouchpadButtons: Boolean = true,
+     /** The strip along the pad's right edge for one-finger scrolling. */
+     val showScrollStrip: Boolean = true,
++    /** Width of the scroll strip, in dp. Wider is easier to hit with a thumb. */
++    val scrollStripWidth: Float = 72f,
+ 
+     // ── Keyboard & clipboard ─────────────────────────────────────────
+     /** Offer to copy the clipboard between phone and PC (always explicit, never automatic). */
+diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/BeckonRoot.kt b/android/app/src/main/java/com/omsingh/beckon/ui/BeckonRoot.kt
+index bef8dbe..984ed0e 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/ui/BeckonRoot.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/ui/BeckonRoot.kt
+@@ -112,7 +112,9 @@ fun BeckonRoot(
+     val destination = backStack?.destination
+     val tab = destination.tab()
+     val imeVisible = WindowInsets.isImeVisible
+-    val showNavigation = tab != null && !imeVisible
++    // The touchpad can take the whole screen; the navigation then steps aside.
++    var padFullscreen by remember { mutableStateOf(false) }
++    val showNavigation = tab != null && !imeVisible && !(padFullscreen && tab == Tab.REMOTE)
+     val connected = remote.connection is ConnectionState.Connected
+ 
+     // A pairing that starts away from the device list (a link opened from outside the app) is shown
+@@ -206,7 +208,12 @@ fun BeckonRoot(
+                         )
+                     }
+                     composable<Remote> {
+-                        RemoteRoute(remoteViewModel, onGoToDevices = { navController.navigateToTab(Tab.DEVICES) })
++                        RemoteRoute(
++                            remoteViewModel,
++                            onGoToDevices = { navController.navigateToTab(Tab.DEVICES) },
++                            padFullscreen = padFullscreen,
++                            onPadFullscreenChange = { padFullscreen = it },
++                        )
+                     }
+                     composable<Settings> {
+                         SettingsHomeScreen(
+diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt b/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
+index f5e7ab1..4f3fd90 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/ui/components/TouchSurface.kt
+@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.customActions
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import com.omsingh.beckon.R
+ import com.omsingh.beckon.core.input.GestureConfig
+@@ -89,6 +90,7 @@ fun TouchSurface(
+     haptics: Haptics,
+     modifier: Modifier = Modifier,
+     scrollStrip: Boolean = true,
++    stripWidth: Dp = 72.dp,
+     hints: Boolean = true,
+ ) {
+     val density = LocalDensity.current.density
+@@ -205,6 +207,7 @@ fun TouchSurface(
+ 
+             if (scrollStrip) {
+                 ScrollStrip(
++                    width = stripWidth,
+                     description = stripDescription,
+                     upAction = upAction,
+                     downAction = downAction,
+@@ -325,6 +328,7 @@ private fun TouchFeedback(
+  */
+ @Composable
+ private fun ScrollStrip(
++    width: Dp,
+     description: String,
+     upAction: String,
+     downAction: String,
+@@ -339,7 +343,7 @@ private fun ScrollStrip(
+ 
+     Box(
+         modifier = Modifier
+-            .width(44.dp)
++            .width(width)
+             .fillMaxHeight()
+             .semantics {
+                 contentDescription = description
+@@ -372,8 +376,8 @@ private fun ScrollStrip(
+                 val edge = min(y, size.height - y) / (size.height / 2f)
+                 drawLine(
+                     color = color.copy(alpha = 0.18f + 0.4f * edge.coerceIn(0f, 1f)),
+-                    start = Offset(size.width / 2 - 7.dp.toPx(), y),
+-                    end = Offset(size.width / 2 + 7.dp.toPx(), y),
++                    start = Offset(size.width / 2 - (size.width * 0.18f).coerceAtLeast(7.dp.toPx()), y),
++                    end = Offset(size.width / 2 + (size.width * 0.18f).coerceAtLeast(7.dp.toPx()), y),
+                     strokeWidth = 2.dp.toPx(),
+                     cap = StrokeCap.Round,
+                 )
+diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/RemoteScreen.kt b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/RemoteScreen.kt
+index 16d02cf..65f9250 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/RemoteScreen.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/RemoteScreen.kt
+@@ -1,5 +1,6 @@
+ package com.omsingh.beckon.ui.screens.remote
+ 
++import androidx.activity.compose.BackHandler
+ import androidx.compose.animation.AnimatedContent
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.fadeIn
+@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.displayCutout
+ import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -28,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
++import androidx.compose.material.icons.rounded.Fullscreen
++import androidx.compose.material.icons.rounded.FullscreenExit
+ import androidx.compose.material.icons.rounded.Keyboard
+ import androidx.compose.material.icons.rounded.Mouse
+ import androidx.compose.material.icons.rounded.PlayCircle
+@@ -50,6 +54,7 @@ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.rememberModalBottomSheetState
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -60,6 +65,7 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.platform.LocalView
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.semantics.LiveRegionMode
+ import androidx.compose.ui.semantics.Role
+@@ -69,6 +75,9 @@ import androidx.compose.ui.semantics.selected
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.dp
++import androidx.core.view.WindowCompat
++import androidx.core.view.WindowInsetsCompat
++import androidx.core.view.WindowInsetsControllerCompat
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.omsingh.beckon.R
+ import com.omsingh.beckon.connection.Notice
+@@ -96,6 +105,8 @@ fun RemoteRoute(
+     viewModel: RemoteViewModel,
+     onGoToDevices: () -> Unit,
+     modifier: Modifier = Modifier,
++    padFullscreen: Boolean = false,
++    onPadFullscreenChange: (Boolean) -> Unit = {},
+ ) {
+     val state by viewModel.state.collectAsStateWithLifecycle()
+     val snackbar = remember { SnackbarHostState() }
+@@ -126,6 +137,8 @@ fun RemoteRoute(
+         snackbar = snackbar,
+         onGoToDevices = onGoToDevices,
+         modifier = modifier,
++        padFullscreen = padFullscreen,
++        onPadFullscreenChange = onPadFullscreenChange,
+     )
+ }
+ 
+@@ -138,6 +151,8 @@ fun RemoteScreen(
+     onGoToDevices: () -> Unit,
+     modifier: Modifier = Modifier,
+     snackbar: SnackbarHostState = remember { SnackbarHostState() },
++    padFullscreen: Boolean = false,
++    onPadFullscreenChange: (Boolean) -> Unit = {},
+ ) {
+     var mode by rememberSaveable { mutableStateOf(RemoteMode.PAD) }
+     val keyboardUi = rememberKeyboardUiState()
+@@ -146,6 +161,14 @@ fun RemoteScreen(
+     val haptics = rememberHaptics(state.preferences.hapticFeedback)
+ 
+     val usable = state.connection is ConnectionState.Connected || state.connection is ConnectionState.Reconnecting
++    val fullscreen = padFullscreen && mode == RemoteMode.PAD && usable
++
++    // Leaving the pad, or losing the connection, must not leave the app without its bars.
++    LaunchedEffect(mode, usable) {
++        if (padFullscreen && (mode != RemoteMode.PAD || !usable)) onPadFullscreenChange(false)
++    }
++    ImmersiveMode(fullscreen)
++    if (fullscreen) BackHandler { onPadFullscreenChange(false) }
+ 
+     Scaffold(
+         modifier = modifier,
+@@ -170,6 +193,29 @@ fun RemoteScreen(
+             // Turning the phone changes which keyboard fits it, so a choice made before the turn is forgotten.
+             // This is here, not in the Keys tab, which is rebuilt every time it is opened.
+             LaunchedEffect(landscape) { keyboardUi.chosenPcLayout = null }
++            if (fullscreen) {
++                Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Vertical))) {
++                    TouchpadTab(
++                        state = state,
++                        actions = actions,
++                        haptics = haptics,
++                        modifier = Modifier.fillMaxSize().padding(Spacing.sm),
++                    )
++                    Surface(
++                        onClick = { onPadFullscreenChange(false) },
++                        shape = CircleShape,
++                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
++                        modifier = Modifier.align(Alignment.TopStart).padding(Spacing.lg),
++                    ) {
++                        Icon(
++                            Icons.Rounded.FullscreenExit,
++                            contentDescription = stringResource(R.string.pad_fullscreen_exit),
++                            modifier = Modifier.padding(Spacing.sm),
++                        )
++                    }
++                }
++                return@BoxWithConstraints
++            }
+             val content: @Composable (Modifier) -> Unit = { contentModifier ->
+                 RemoteContent(
+                     state = state,
+@@ -195,6 +241,11 @@ fun RemoteScreen(
+                     ) {
+                         ConnectionChip(state.connection, compact = true, onClick = { details = true })
+                         ModeRail(mode, onSelect = { mode = it })
++                        if (mode == RemoteMode.PAD) {
++                            IconButton(onClick = { onPadFullscreenChange(true) }) {
++                                Icon(Icons.Rounded.Fullscreen, contentDescription = stringResource(R.string.pad_fullscreen_enter))
++                            }
++                        }
+                     }
+                     content(
+                         Modifier
+@@ -222,6 +273,9 @@ fun RemoteScreen(
+                             ConnectionChip(state.connection, compact = false, onClick = { details = true })
+                         }
+                         if (mode == RemoteMode.PAD && state.connected) {
++                            IconButton(onClick = { onPadFullscreenChange(true) }) {
++                                Icon(Icons.Rounded.Fullscreen, contentDescription = stringResource(R.string.pad_fullscreen_enter))
++                            }
+                             IconButton(onClick = { gestures = true }) {
+                                 Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = stringResource(R.string.pad_gestures_title))
+                             }
+@@ -501,3 +555,27 @@ private fun GestureHelpSheet(onDismiss: () -> Unit) {
+         }
+     }
+ }
++
++/**
++ * Hides the status and navigation bars while the touchpad is full screen. They come back with a swipe
++ * from the edge (briefly), and for good when this leaves the composition or [enabled] turns off.
++ */
++@Composable
++private fun ImmersiveMode(enabled: Boolean) {
++    val view = LocalView.current
++    DisposableEffect(enabled, view) {
++        var context = view.context
++        while (context is android.content.ContextWrapper && context !is android.app.Activity) {
++            context = context.baseContext
++        }
++        val window = (context as? android.app.Activity)?.window
++        if (enabled && window != null) {
++            val controller = WindowCompat.getInsetsController(window, view)
++            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++            controller.hide(WindowInsetsCompat.Type.systemBars())
++            onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
++        } else {
++            onDispose { }
++        }
++    }
++}
+diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
+index a1bb341..a4ff824 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/ui/screens/remote/TouchpadTab.kt
+@@ -52,6 +52,7 @@ fun TouchpadTab(
+             config = prefs.toGestureConfig(),
+             haptics = haptics,
+             scrollStrip = prefs.showScrollStrip,
++            stripWidth = prefs.scrollStripWidth.dp,
+             modifier = Modifier
+                 .weight(1f)
+                 .fillMaxWidth(),
+diff --git a/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt b/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
+index e3164e7..6fe2faf 100644
+--- a/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
++++ b/android/app/src/main/java/com/omsingh/beckon/ui/screens/settings/TouchpadSettingsScreen.kt
+@@ -111,6 +111,15 @@ fun TouchpadSettingsScreen(
+                 { v -> actions.update { it.copy(showScrollStrip = v) } },
+                 subtitle = stringResource(R.string.touchpad_strip_subtitle),
+             )
++            if (preferences.showScrollStrip) {
++                SliderRow(
++                    title = stringResource(R.string.touchpad_strip_width),
++                    value = preferences.scrollStripWidth,
++                    valueText = "%d dp".format(preferences.scrollStripWidth.toInt()),
++                    onValueChange = { v -> actions.update { it.copy(scrollStripWidth = v) } },
++                    valueRange = 44f..160f,
++                )
++            }
+         }
+ 
+         SettingsGroup(stringResource(R.string.touchpad_section_gestures)) {
+@@ -163,12 +172,13 @@ private fun TestPad(preferences: UserPreferences, haptics: com.omsingh.beckon.ui
+             config = preferences.toGestureConfig(),
+             haptics = haptics,
+             scrollStrip = preferences.showScrollStrip,
++            stripWidth = preferences.scrollStripWidth.dp,
+             hints = false,
+             modifier = Modifier.fillMaxSize(),
+         )
+         // Drawn above the pad but not touchable, so touches still reach the pad beneath.
+         Canvas(Modifier.matchParentSize()) {
+-            val w = size.width - if (preferences.showScrollStrip) 44.dp.toPx() else 0f
++            val w = size.width - if (preferences.showScrollStrip) preferences.scrollStripWidth.dp.toPx() else 0f
+             val tip = Offset(pointer.x * w, pointer.y * size.height)
+             val s = 14.dp.toPx()
+             val arrow = Path().apply {
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 0b8a152..20daa07 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -345,6 +345,9 @@
+     <string name="touchpad_momentum_subtitle">Keep scrolling for a moment after a flick</string>
+     <string name="touchpad_strip">Scroll strip</string>
+     <string name="touchpad_strip_subtitle">An edge on the pad that scrolls with one finger</string>
++    <string name="touchpad_strip_width">Scroll strip width</string>
++    <string name="pad_fullscreen_enter">Full-screen touchpad</string>
++    <string name="pad_fullscreen_exit">Exit full screen</string>
+     <string name="touchpad_section_gestures">Gestures</string>
+     <string name="touchpad_tap">Tap to click</string>
+     <string name="touchpad_tap_drag">Tap and drag</string>
